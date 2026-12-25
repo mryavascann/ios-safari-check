@@ -160,7 +160,7 @@ const touchAt = async (px, py, ms) => { const at = onScreen(px, py); await glide
 const swipe = (x1, y1, x2, y2, ms) => drag(onScreen(x1, y1), onScreen(x2, y2), ms);
 
 /** The middle of something the phone's own accessibility tree names. Only used before the recording. */
-async function named(name, pattern) {
+async function named(name, pattern, seconds = 90) {
   return until(name, async () => {
     await shell('uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1');
     const tree = await adb('exec-out', 'cat', '/data/local/tmp/ui.xml');
@@ -168,7 +168,7 @@ async function named(name, pattern) {
     const node = tree.match(/<node [^>]*>/g)?.find((entry) => pattern.test(entry));
     const box = node?.match(/bounds="\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"/)?.slice(1).map(Number);
     return box && { x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, box };
-  }, 90, 1500);
+  }, seconds, 1500);
 }
 
 /** Where the page ends above the phone's own buttons. The browser's bar at the top comes and goes; this edge stays. */
@@ -302,7 +302,7 @@ async function preparePhone() {
   await adb('wait-for-device');
   for (const command of [
     'settings put system show_touches 1', 'settings put system screen_off_timeout 2147483647', 'svc power stayon true',
-    'settings put global hide_error_dialogs 1', 'settings put secure show_ime_with_hard_keyboard 0', 'setprop persist.adb.notify 0',
+    'settings put global hide_error_dialogs 1', 'settings put secure show_ime_with_hard_keyboard 0', 'settings put secure stylus_handwriting_enabled 0', 'setprop persist.adb.notify 0',
     'cmd statusbar set-tiles airplane,internet,flashlight,dnd,rotation,battery',
     `pm grant ${CHROME} android.permission.POST_NOTIFICATIONS`, `am set-debug-app --persistent ${CHROME}`,
     `echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line`,
@@ -357,6 +357,21 @@ async function preparePhone() {
   await touchAt(places.icon.x, places.icon.y);
   places.address = await named('address field', /resource-id="com.android.chrome:id\/(search_box_text|url_bar)"/);
   debugShot('05-new-tab');
+  /* The phone's keyboard greets whoever types for the first time. That happens now. */
+  for (let turn = 1; turn <= 3; turn += 1) {
+    await touchAt(places.address.x, places.address.y);
+    await sleep(1500);
+    await run('xdotool', ['type', '--delay', '55', 'ww']);
+    await sleep(4000);
+    debugShot(`06-typing-${turn}`);
+    const greeting = await named('keyboard greeting', /text="(Cancel|Got it|No thanks|Not now)"/, 4).catch(() => null);
+    if (!greeting) break;
+    await touchAt(greeting.x, greeting.y);
+    await sleep(1500);
+    await shell(`am force-stop ${CHROME}`);
+    await touchAt(places.icon.x, places.icon.y);
+    await sleep(5000);
+  }
   await shell(`am force-stop ${CHROME}`);
   await shell('input keyevent KEYCODE_HOME');
   await sleep(2000);
