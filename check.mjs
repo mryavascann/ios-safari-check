@@ -123,15 +123,18 @@ async function tap(selector, done) {
   await sleep(500);
   const element = Object.values(await wd('POST', '/element', { using: 'css selector', value: selector }))[0];
   await wd('POST', '/appium/settings', { settings: { nativeWebTap: true } });
-  try {
-    await wd('POST', `/element/${element}/click`, {});
-    await until('touch', done, 6);
-    return 'real touch';
-  } catch {
+  for (const answer of ['real touch', 'real touch, the second one']) {
+    try {
+      await wd('POST', `/element/${element}/click`, {});
+      await until('touch', done, 8);
+      return answer;
+    } catch { shot(`touch-missed-${selector.replace(/\W/g, '')}`); }
+  }
+  {
     await wd('POST', '/appium/settings', { settings: { nativeWebTap: false } });
     await run('document.querySelector(arguments[0]).click()', selector);
     await until('click', done, 10);
-    return 'script click, the touch did nothing';
+    return 'script click, two touches did nothing';
   }
 }
 const code = () => run('return document.querySelector(".address-code strong")?.textContent.trim() ?? null');
@@ -151,9 +154,26 @@ try {
   session = created.sessionId;
   note('Safari starts', true, await run('return navigator.userAgent'));
 
+  await wd('POST', '/url', { url: PHONE });
+  await until('Safari opens a page', () => run('return location.href.startsWith("http") && document.readyState === "complete"'), 180);
+  for (const [name, path] of [['home', '/'], ['app', '/org.html']]) {
+    await wd('POST', '/url', { url: `${SITE_URL}${path}` });
+    await sleep(4000);
+    const size = await run('return { height: document.documentElement.scrollHeight, view: window.innerHeight, wide: document.documentElement.scrollWidth - window.innerWidth }');
+    note(`${name} fits the width`, size.wide <= 0, JSON.stringify(size));
+    const screens = Math.min(8, Math.ceil(size.height / size.view));
+    for (let index = 0; index < screens; index += 1) {
+      await run('window.scrollTo(0, arguments[0])', index * size.view);
+      await sleep(3500);
+      shot(`8-${name}-${index + 1}`);
+      if (name === 'home') console.log(JSON.stringify(await run(PICTURES)));
+    }
+  }
+  await run('return caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))').catch(() => {});
+
   await record('1-first-visit');
   await wd('POST', '/url', { url: PHONE });
-  const first = await until('ready offline', () => run('return document.querySelector(".ready")?.textContent.trim() || null'), 60);
+  const first = await until('ready offline', () => run('return document.querySelector(".ready")?.textContent.trim() || null'), 150);
   note('Page says it is ready offline', true, `${first.value} (${first.seconds}s)`);
   shot('1-ready');
   const welcome = await run(VISIBLE, '.primary');
@@ -209,19 +229,6 @@ try {
   note('Back online: same code', back.value === four, `${four} -> ${back.value}`);
   shot('7-back-online');
 
-  for (const [name, path] of [['home', '/'], ['app', '/org.html']]) {
-    await wd('POST', '/url', { url: `${SITE_URL}${path}` });
-    await sleep(4000);
-    const size = await run('return { height: document.documentElement.scrollHeight, view: window.innerHeight, wide: document.documentElement.scrollWidth - window.innerWidth }');
-    note(`${name} fits the width`, size.wide <= 0, JSON.stringify(size));
-    const screens = Math.min(8, Math.ceil(size.height / size.view));
-    for (let index = 0; index < screens; index += 1) {
-      await run('window.scrollTo(0, arguments[0])', index * size.view);
-      await sleep(3500);
-      shot(`8-${name}-${index + 1}`);
-      if (name === 'home') console.log(JSON.stringify(await run(PICTURES)));
-    }
-  }
 } catch (error) {
   failed = true;
   restoreNetwork();
