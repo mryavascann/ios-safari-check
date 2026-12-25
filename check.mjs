@@ -169,7 +169,6 @@ try {
       if (name === 'home') console.log(JSON.stringify(await run(PICTURES)));
     }
   }
-  await run('return caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key))))').catch(() => {});
 
   await record('1-first-visit');
   await wd('POST', '/url', { url: PHONE });
