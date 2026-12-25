@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 12
     env:
       SITE_URL: ${{ secrets.SITE_URL }}
