@@ -188,9 +188,10 @@ async function still(tab, selector) {
 async function bringIntoView(tab, selector) {
   for (let turn = 0; turn < 8; turn += 1) {
     const at = await still(tab, selector);
-    const over = at.y + at.h - (at.inner - 16);
-    if (over <= 0 && at.y >= 0) return at;
-    const by = Math.min(430, Math.max(90, Math.abs(over > 0 ? over : at.y - 40) * at.dpr + 30)) * (over > 0 ? 1 : -1);
+    const over = at.y + at.h - at.inner;
+    const down = over > 4 && at.scroll + at.inner < at.page - 2, up = at.y < 0 && at.scroll > 2;
+    if (!down && !up) return at;
+    const by = Math.min(430, Math.max(90, Math.abs(down ? over : at.y - 40) * at.dpr + 30)) * (down ? 1 : -1);
     const from = by > 0 ? 800 : 380;
     await swipe(400, from, 400, from - by, 420);
   }
@@ -353,6 +354,8 @@ async function preparePhone() {
   places.airplane = await named('Airplane tile', /content-desc="Airplane mode[^"]*"/i).catch(() => named('Airplane tile by text', /text="Airplane mode"/i));
   debugShot('04-shade');
   await shell('cmd statusbar collapse');
+  /* Without internet from here, so that the browser has no search suggestions to keep for later. */
+  await shell('cmd connectivity airplane-mode enable');
   await sleep(1500);
   await touchAt(places.icon.x, places.icon.y);
   places.address = await named('address field', /resource-id="com.android.chrome:id\/(search_box_text|url_bar)"/);
@@ -374,6 +377,8 @@ async function preparePhone() {
   }
   await shell(`am force-stop ${CHROME}`);
   await shell('input keyevent KEYCODE_HOME');
+  await shell('cmd connectivity airplane-mode disable');
+  await until('the phone is online again', async () => !/none/.test(await shell('dumpsys connectivity | grep -m1 "Active default network"')), 60, 1000);
   await sleep(2000);
   result.places = places;
   save();
