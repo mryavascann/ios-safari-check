@@ -125,6 +125,7 @@ const glide = (x, y, ms = 550) => xdo(...path(x, y, ms));
 const press = async (hold = 170) => { await sleep(120); await xdo('mousedown', 1, 'sleep', hold / 1000, 'mouseup', 1); };
 async function drag(from, to, ms) {
   await glide(from.x, from.y, 400);
+  await sleep(80);
   await xdo('mousedown', 1, 'sleep', '0.05', ...path(to.x, to.y, ms), 'sleep', '0.03', 'mouseup', 1);
 }
 
@@ -151,6 +152,9 @@ async function phoneWindow() {
   await sleep(1200);
   const shown = await place(id);
   if (shown.y < 16) { await xdo('windowmove', id, 1, 40 - shown.y); await sleep(1000); Object.assign(shown, await place(id)); }
+  /* The emulator's row of side buttons is not used and is sometimes drawn only in part. */
+  const bar = await run('xdotool', ['search', '--onlyvisible', '--name', '^Emulator$']).then(({ stdout }) => stdout.trim().split('\n')).catch(() => []);
+  for (const one of bar) await xdo('windowunmap', one).catch(() => {});
   screen = { x: shown.x, y: shown.y, scale: shown.width / WIDTH };
   result.phoneWindow = { ...screen, width: shown.width, height: shown.height };
   console.log('phone window', JSON.stringify(result.phoneWindow));
@@ -158,6 +162,32 @@ async function phoneWindow() {
 }
 const touchAt = async (px, py, ms) => { const at = onScreen(px, py); await glide(at.x, at.y, ms); await press(); };
 const swipe = (x1, y1, x2, y2, ms) => drag(onScreen(x1, y1), onScreen(x2, y2), ms);
+
+/** The emulator sometimes misses the end of a press, and the next one would then count as a second finger. */
+async function letGo() {
+  for (let turn = 0; turn < 6; turn += 1) {
+    if (/no displays touched/.test(await shell('dumpsys input | grep -i "TouchStates"'))) return turn;
+    await touchAt(400, 440);
+    await sleep(500);
+  }
+  return 'unknown';
+}
+const shadeIsOpen = async () => /NotificationShade/.test(await shell('dumpsys window | grep mCurrentFocus'));
+/** Pulls the quick settings down from the top edge, again if the phone did not take it. */
+async function openShade() {
+  for (let turn = 1; turn <= 4; turn += 1) {
+    await swipe(260, 6, 260, 620, 420);
+    try { await until('quick settings', shadeIsOpen, 2, 100); return turn; } catch { debugShot(`shade-${turn}`); }
+  }
+  throw new Error('the quick settings did not open');
+}
+async function closeShade() {
+  for (let turn = 1; turn <= 3; turn += 1) {
+    await swipe(260, 900, 260, 250, 350);
+    try { await until('quick settings closed', async () => !(await shadeIsOpen()), 2, 100); return turn; } catch { /* once more */ }
+  }
+  throw new Error('the quick settings did not close');
+}
 
 /** The middle of something the phone's own accessibility tree names. Only used before the recording. */
 async function named(name, pattern, seconds = 90) {
@@ -349,7 +379,7 @@ async function preparePhone() {
   await sleep(2500);
   const places = { icon: await named('Chrome icon', /(text|content-desc)="Chrome"/) };
   debugShot('03-home');
-  await swipe(260, 6, 260, 620, 350);
+  await openShade();
   await sleep(2000);
   places.airplane = await named('Airplane tile', /content-desc="Airplane mode[^"]*"/i).catch(() => named('Airplane tile by text', /text="Airplane mode"/i));
   debugShot('04-shade');
@@ -380,6 +410,7 @@ async function preparePhone() {
   await shell('cmd connectivity airplane-mode disable');
   await until('the phone is online again', async () => !/none/.test(await shell('dumpsys connectivity | grep -m1 "Active default network"')), 60, 1000);
   await sleep(2000);
+  result.fingersLiftedAfter = await letGo();
   result.places = places;
   save();
   return places;
@@ -462,8 +493,8 @@ async function film(places, desk) {
   await sleep(1800);
 
   // 1. Airplane mode, from the phone's own quick settings.
-  await swipe(260, 6, 260, 620, 420);
-  await sleep(1100);
+  await openShade();
+  await sleep(900);
   await touchAt(places.airplane.x, places.airplane.y);
   await until('airplane mode', async () => (await shell('settings get global airplane_mode_on')) === '1', 6).catch(async () => {
     await touchAt(places.airplane.x, places.airplane.y);
@@ -471,8 +502,8 @@ async function film(places, desk) {
   });
   mark('airplane mode on', { how: 'tile in quick settings' });
   await sleep(1300);
-  await swipe(260, 900, 260, 250, 350);
-  await sleep(900);
+  await closeShade();
+  await sleep(600);
   result.offline = {
     at: Date.now() / 1000, airplane: await shell('cmd connectivity airplane-mode'),
     network: await shell('dumpsys connectivity | grep -m1 "Active default network"'), ping: await shell('ping -c 1 -W 2 1.1.1.1 2>&1 | tail -1').catch((error) => String(error.stdout ?? error.message).slice(0, 200)),
@@ -548,8 +579,8 @@ async function film(places, desk) {
   await sleep(2600);
 
   // 5. Back online: the money shows itself.
-  await swipe(260, 6, 260, 620, 420);
-  await sleep(1100);
+  await openShade();
+  await sleep(900);
   await touchAt(places.airplane.x, places.airplane.y);
   await until('airplane mode off', async () => (await shell('settings get global airplane_mode_on')) === '0', 6).catch(async () => {
     await touchAt(places.airplane.x, places.airplane.y);
@@ -557,7 +588,7 @@ async function film(places, desk) {
   });
   mark('airplane mode off');
   await sleep(700);
-  await swipe(260, 900, 260, 250, 350);
+  await closeShade();
   await glide(900, 980, 700);
   result.balance = await until('balance on the phone', () => phone.text(PAGE.balance), 90, 150);
   mark('balance on the phone');
