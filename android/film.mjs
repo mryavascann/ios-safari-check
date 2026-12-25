@@ -138,7 +138,7 @@ const press = async (hold = 170) => { await sleep(120); await xdo('mousedown', 1
 async function drag(from, to, ms) {
   await glide(from.x, from.y, 400);
   await sleep(80);
-  await xdo('mousedown', 1, 'sleep', '0.05', ...path(to.x, to.y, ms), 'sleep', '0.03', 'mouseup', 1);
+  await xdo('mousedown', 1, 'sleep', '0.05', ...path(to.x, to.y, ms), 'sleep', '0.09', 'mouseup', 1);
 }
 
 // ---------------------------------------------------------------- the phone's window
@@ -185,6 +185,15 @@ async function letGo() {
     await sleep(500);
   }
   return 'unknown';
+}
+/** After a touch or a swipe: asks the phone itself whether the finger is up, and ends the press where the mouse stands if not. */
+async function lifted() {
+  for (let turn = 0; turn < 4; turn += 1) {
+    if (/no displays touched/.test(await shell('dumpsys input | grep -i "TouchStates"'))) return;
+    result.fingersHeld = (result.fingersHeld ?? 0) + 1;
+    await xdo('mousedown', 1, 'sleep', '0.06', 'mouseup', 1);
+    await sleep(100);
+  }
 }
 const shadeIsOpen = async () => /NotificationShade/.test(await shell('dumpsys window | grep mCurrentFocus'));
 /** Pulls the quick settings down from the top edge, again if the phone did not take it. */
@@ -238,6 +247,7 @@ async function bringIntoView(tab, selector) {
     const by = Math.min(430, Math.max(90, Math.abs(down ? over : at.y - 40) * at.dpr + 30)) * (down ? 1 : -1);
     const from = by > 0 ? 800 : 380;
     await swipe(400, from, 400, from - by, 420);
+    await lifted();
   }
   throw new Error(`${selector} did not come into view`);
 }
@@ -246,8 +256,9 @@ async function touch(tab, selector, done, name) {
     const to = toPhone(await bringIntoView(tab, selector));
     await touchAt(to.x, to.y);
     const pressed = Date.now() / 1000;
+    await lifted();
     try {
-      const value = await until(name, done, turn === 3 ? 20 : 6, 80);
+      const value = await until(name, done, turn === 3 ? 20 : 3, 80);
       mark(name, { pressed, touches: turn });
       return value;
     } catch (error) {
