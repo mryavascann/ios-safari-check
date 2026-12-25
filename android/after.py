@@ -153,14 +153,35 @@ if covered:
     report['textInRaw'] = words_read(at('ham.mp4'), first - 0.5, last + 0.5)
     report['textInHidden'] = words_read(final, first - 0.5, last + 0.5)
 
+
+def sum_at_end(path, wanted, tail=4.0):
+    """Whether the sum can be read on the phone in the finished video itself, twice a second until the last frame."""
+    clip, found, looked = cv2.VideoCapture(path), 0, 0
+    for step in range(int(tail * 2)):
+        clip.set(cv2.CAP_PROP_POS_FRAMES, max(0, total - 2 - int(step * fps / 2)))
+        ok, frame = clip.read()
+        if not ok:
+            continue
+        looked += 1
+        part = frame[window['y']:window['y'] + window['height'], window['x']:window['x'] + window['width']]
+        png = cv2.imencode('.png', cv2.resize(part, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))[1].tobytes()
+        text = subprocess.run(['tesseract', '-', '-', '--psm', '11'], input=png, capture_output=True).stdout.decode('utf-8', 'ignore')
+        found += bool(re.search(wanted.replace('.', '[.,]'), text)) and 'Airplane mode' not in text
+    return {'frames': looked, 'readable': found}
+
+
+if result.get('balanceReadInPicture'):
+    report['sumOnThePhoneAtTheEnd'] = sum_at_end(final, result['balanceReadInPicture'])
+
+HOLD = 1.6   # the looping picture rests on its last frame, so that the sum can be read
 speed = max(1, math.ceil(seconds / 15 * 2) / 2)
 for rate, wide, colours in ((15, 1000, 256), (12, 1000, 200), (12, 960, 160), (10, 960, 128), (8, 960, 96), (8, 900, 64)):
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', final, '-filter_complex',
-                    f'setpts=PTS/{speed},fps={rate},scale={wide}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors={colours}:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle',
+                    f'setpts=PTS/{speed},fps={rate},tpad=stop_mode=clone:stop_duration={HOLD},scale={wide}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors={colours}:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle',
                     '-loop', '0', at('readme.gif')], check=True)
     if os.path.getsize(at('readme.gif')) < 7.8e6:
         break
-report['gif'] = {'speed': speed, 'fps': rate, 'width': wide, 'colours': colours, 'seconds': round(seconds / speed, 1), 'bytes': os.path.getsize(at('readme.gif'))}
+report['gif'] = {'speed': speed, 'fps': rate, 'width': wide, 'colours': colours, 'seconds': round(seconds / speed + HOLD, 1), 'restsOnLastFrame': HOLD, 'bytes': os.path.getsize(at('readme.gif'))}
 
 os.makedirs(at('kareler'), exist_ok=True)
 pictures = [

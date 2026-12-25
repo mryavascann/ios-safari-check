@@ -204,12 +204,33 @@ async function openShade() {
   }
   throw new Error('the quick settings did not open');
 }
-async function closeShade() {
+/**
+ * The focus already leaves the quick settings while they are still being pushed up, so it does not prove that they are gone:
+ * a missed finger-up left them half open over the page once. The finger is lifted first, and then the phone's picture decides.
+ */
+async function closeShade(expected) {
   for (let turn = 1; turn <= 3; turn += 1) {
     await swipe(260, 900, 260, 250, 350);
-    try { await until('quick settings closed', async () => !(await shadeIsOpen()), 2, 100); return turn; } catch { /* once more */ }
+    await lifted();
+    try {
+      await until('quick settings closed', async () => !(await shadeIsOpen()), 2, 100);
+      if (expected) await until('the page is in sight again', () => phoneShows(expected), 6, 200);
+      return turn;
+    } catch { debugShot(`shade-still-${turn}`); }
   }
-  throw new Error('the quick settings did not close');
+  /* The phone's own command closes them as well; the result says that it was needed. */
+  await shell('cmd statusbar collapse');
+  result.shadeClosedByCommand = true;
+  if (expected) await until('the page is in sight again', () => phoneShows(expected), 8, 200);
+  return 'command';
+}
+/** What a reader sees on the phone's glass: the recorded picture itself, read as text. The page is not asked. */
+async function phoneShows(pattern) {
+  const { x, y, width, height } = result.phoneWindow;
+  const file = '/dev/shm/glass.png';
+  await run('import', ['-window', 'root', '-crop', `${width}x${height}+${x}+${y}`, '+repage', '-resize', '200%', file]);
+  const text = (await run('tesseract', [file, '-', '--psm', '11'])).stdout;
+  return pattern.test(text) && !/Airplane mode|Do Not Disturb/i.test(text);
 }
 
 /** The middle of something the phone's own accessibility tree names. Only used before the recording. */
@@ -616,11 +637,16 @@ async function film(places, desk) {
   });
   mark('airplane mode off');
   await sleep(700);
-  await closeShade();
+  await closeShade(/English|Your account/i);
   await glide(900, 980, 700);
   result.balance = await until('balance on the phone', () => phone.text(PAGE.balance), 90, 150);
+  await bringIntoView(phone, PAGE.balance);
+  const sum = result.balance.match(/\d+\.\d\d/)[0];
+  await until('balance in the picture of the phone', () => phoneShows(new RegExp(sum.replace('.', '[.,]'))), 25, 200);
+  result.balanceReadInPicture = sum;
   mark('balance on the phone');
-  await sleep(4500);
+  await sleep(5500);
+  if (!(await phoneShows(new RegExp(sum.replace('.', '[.,]'))))) throw new Error('the balance did not stay in sight');
   await stopRecording();
   debugShot('20-end');
 }
