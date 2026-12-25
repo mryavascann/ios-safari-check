@@ -25,9 +25,13 @@ TOP = 33                                 # under the phone's own status bar; the
 WHOLE = {'left': 0, 'right': window['width'] / window['scale'], 'top': TOP, 'bottom': window['height'] / window['scale']}
 samples = [(entry['at'] - start, WHOLE if entry['box'] == 'unknown' else entry['box']) for entry in result.get('card', [])]
 
+first_seen = min((when for when, box in samples if box), default=0) - 0.15   # the press that makes the card stays in sight
+
 
 def hidden(t):
     """The part of the picture the card may be in at this moment, or None."""
+    if t < first_seen:
+        return None
     near = [box for when, box in samples if t - BEFORE <= when <= t + AFTER and box]
     if not near:
         return None
