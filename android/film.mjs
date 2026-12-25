@@ -64,10 +64,13 @@ class Tab {
   static async open(port, address, seconds = 60) {
     const target = await until('page', async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json())
       .find((entry) => entry.type === 'page' && entry.url.startsWith(address)), seconds);
+    return Tab.connect(`ws://127.0.0.1:${port}/devtools/page/${target.id}`, target.id);
+  }
+  static async connect(address, id) {
     const tab = new Tab();
-    tab.id = target.id;
+    tab.id = id;
     tab.waiting = new Map();
-    tab.socket = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${target.id}`);
+    tab.socket = new WebSocket(address);
     await new Promise((resolve, reject) => {
       tab.socket.addEventListener('open', resolve, { once: true });
       tab.socket.addEventListener('error', () => reject(new Error('DevTools refused the connection')), { once: true });
@@ -127,17 +130,29 @@ async function drag(from, to, ms) {
 
 // ---------------------------------------------------------------- the phone's window
 
+/** Where a window's own picture starts, which is under its title bar. */
+async function place(id) {
+  const text = (await run('xwininfo', ['-id', id])).stdout;
+  const number = (name) => Number(text.match(new RegExp(`${name}:\\s+(-?\\d+)`))[1]);
+  return { x: number('Absolute upper-left X'), y: number('Absolute upper-left Y'), width: number('Width'), height: number('Height') };
+}
 let screen = { x: 0, y: 24, scale: 1 };
 const onScreen = (px, py) => ({ x: Math.round(screen.x + px * screen.scale), y: Math.round(screen.y + py * screen.scale) });
 async function phoneWindow() {
   const id = await until('emulator window', async () => (await run('xdotool', ['search', '--onlyvisible', '--name', '^Android Emulator'])).stdout.trim().split('\n')[0], 120);
+  /* The emulator says that it runs inside a virtual machine; that message would stand in front of the phone. */
+  for (let turn = 0; turn < 10 && /Nested Virtualization/.test((await run('wmctrl', ['-l'])).stdout); turn += 1) {
+    await run('wmctrl', ['-c', 'Nested Virtualization']).catch(() => {});
+    await sleep(700);
+  }
   await xdo('windowsize', id, WIDTH, HEIGHT);
   await sleep(800);
-  await xdo('windowmove', id, 0, 0);
+  await xdo('windowmove', id, 1, 20);
   await sleep(1200);
-  const shown = Object.fromEntries((await run('xdotool', ['getwindowgeometry', '--shell', id])).stdout.trim().split('\n').map((line) => line.split('=')));
-  screen = { x: Number(shown.X), y: Number(shown.Y), scale: Number(shown.WIDTH) / WIDTH };
-  result.phoneWindow = { ...screen, width: Number(shown.WIDTH), height: Number(shown.HEIGHT) };
+  const shown = await place(id);
+  if (shown.y < 16) { await xdo('windowmove', id, 1, 40 - shown.y); await sleep(1000); Object.assign(shown, await place(id)); }
+  screen = { x: shown.x, y: shown.y, scale: shown.width / WIDTH };
+  result.phoneWindow = { ...screen, width: shown.width, height: shown.height };
   console.log('phone window', JSON.stringify(result.phoneWindow));
   writeFileSync('out/debug/windows.txt', (await run('wmctrl', ['-lG'])).stdout);
 }
@@ -219,6 +234,19 @@ async function click(tab, selector) {
   return Date.now() / 1000;
 }
 
+async function clickUntil(tab, selector, done, seconds = 8) {
+  for (let turn = 1; ; turn += 1) {
+    const pressed = await click(tab, selector);
+    try {
+      await until(selector, done, seconds, 80);
+      return { pressed, clicks: turn };
+    } catch (error) {
+      debugShot(`missed-click-${turn}`);
+      if (turn === 3) throw error;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- the camera
 
 /** What the desktop's camera sees: the phone's own screen, as it is at this moment, held up in front of it. */
@@ -275,7 +303,7 @@ async function preparePhone() {
   for (const command of [
     'settings put system show_touches 1', 'settings put system screen_off_timeout 2147483647', 'svc power stayon true',
     'settings put global hide_error_dialogs 1', 'settings put secure show_ime_with_hard_keyboard 0', 'setprop persist.adb.notify 0',
-    'settings put secure sysui_qs_tiles "airplane,internet,flashlight,dnd,rotation,battery"',
+    'cmd statusbar set-tiles airplane,internet,flashlight,dnd,rotation,battery',
     `pm grant ${CHROME} android.permission.POST_NOTIFICATIONS`, `am set-debug-app --persistent ${CHROME}`,
     `echo "chrome --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line; chmod 644 /data/local/tmp/chrome-command-line`,
     'cmd uimode night no', 'input keyevent KEYCODE_WAKEUP', 'wm dismiss-keyguard',
@@ -304,7 +332,11 @@ async function preparePhone() {
   const landed = await until('a touch arrives', () => tab.eval('window.landed'), 15).catch(() => null);
   result.touchTest = { web: web.box, inner, pageFoot, wanted: { x: title.x + title.w / 2, y: title.y + title.h / 2 }, landed };
   console.log('touch test', JSON.stringify(result.touchTest));
-  if (landed) pageFoot += Math.round((title.y + title.h / 2 - landed.y) * inner.dpr);
+  if (landed) {
+    screen.x += Math.round((title.x + title.w / 2 - landed.x) * inner.dpr);
+    screen.y += Math.round((title.y + title.h / 2 - landed.y) * inner.dpr);
+    Object.assign(result.phoneWindow, screen);
+  }
   tab.close();
   await fetch(`http://127.0.0.1:9333/json/close/${tab.id}`);
   await sleep(1500);
@@ -333,11 +365,12 @@ async function preparePhone() {
   return places;
 }
 
+let browser;
 async function openDesk() {
   await run('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x26221f:s=1280x720:r=15:d=2', '-pix_fmt', 'yuv420p', '-f', 'yuv4mpegpipe', CAMERA]);
   start('chrome', 'google-chrome', ['--remote-debugging-port=9222', '--user-data-dir=/tmp/desk', `--window-position=${DESK.x},${DESK.y}`, `--window-size=${Math.round(DESK.width / DESK.scale)},${Math.round(DESK.height / DESK.scale)}`,
     `--force-device-scale-factor=${DESK.scale}`, '--no-first-run', '--no-default-browser-check', '--password-store=basic', '--lang=en-US', '--disable-features=Translate',
-    '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAMERA}`, '--use-fake-ui-for-media-stream', `${SITE_URL}${PAGE.desk}`]);
+    '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAMERA}`, `${SITE_URL}${PAGE.desk}`]);
   const desk = await Tab.open(9222, `${SITE_URL}${PAGE.desk}`, 60);
   result.deskChrome = await desk.eval('navigator.userAgent');
   const id = await until('desktop window', async () => (await run('xdotool', ['search', '--onlyvisible', '--class', 'google-chrome'])).stdout.trim().split('\n').at(-1), 30);
@@ -345,13 +378,23 @@ async function openDesk() {
   await xdo('windowsize', id, DESK.width, DESK.height);
   await xdo('windowmove', id, DESK.x, DESK.y);
   await sleep(1000);
-  const shown = Object.fromEntries((await run('xdotool', ['getwindowgeometry', '--shell', id])).stdout.trim().split('\n').map((line) => line.split('=')));
-  Object.assign(DESK, { x: Number(shown.X), y: Number(shown.Y) });
-  result.deskWindow = { x: DESK.x, y: DESK.y, width: Number(shown.WIDTH), height: Number(shown.HEIGHT), page: await desk.eval('({ screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, dpr: devicePixelRatio })') };
+  const shown = await place(id);
+  Object.assign(DESK, { x: shown.x, y: shown.y });
+  result.deskWindow = { ...shown, page: await desk.eval('({ screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, dpr: devicePixelRatio })') };
   console.log('desktop window', JSON.stringify(result.deskWindow));
+  /* The camera was allowed for this site before; the recording does not show that question. */
+  const { webSocketDebuggerUrl } = await (await fetch('http://127.0.0.1:9222/json/version')).json();
+  browser = await Tab.connect(webSocketDebuggerUrl);
+  await browser.ask('Browser.grantPermissions', { origin: new URL(await desk.eval('location.origin')).origin, permissions: ['videoCapture'] });
   await until('Start', () => desk.has(PAGE.start), 40);
+  await sleep(2500);
+  if (await desk.eval('(outerHeight - innerHeight) * devicePixelRatio') > 150) {
+    await glide(DESK.x + DESK.width - 43, DESK.y + 149);
+    await press(90);
+    await sleep(1000);
+  }
   debugShot('10-desk');
-  await click(desk, PAGE.start);
+  await clickUntil(desk, PAGE.start, async () => !(await desk.has(PAGE.start)));
   return desk;
 }
 async function organisationReady(desk) {
@@ -457,9 +500,8 @@ async function film(places, desk) {
   mark('screenshot for the camera', { sha256: createHash('sha256').update(picture).digest('hex') });
   const middle = toPhone(at);
   await holdUpPhone('out/kamera-goruntusu.png', { y: middle.y - (at.h * at.dpr) / 2, h: at.h * at.dpr });
-  const pressed = await click(desk, PAGE.scan);
-  mark('scan pressed', { pressed });
-  await until('camera picture', () => desk.has(PAGE.camera), 15).then(() => mark('camera on')).catch(() => {});
+  mark('scan pressed', await clickUntil(desk, PAGE.scan, async () => await desk.has(PAGE.camera) || await desk.has(PAGE.deskCode)));
+  await until('camera picture', () => desk.eval(`document.querySelector(${JSON.stringify(PAGE.camera)})?.videoWidth > 0`), 15, 60).then(() => mark('camera on')).catch(() => {});
   const seen = await until('the code on the desktop', () => desk.text(PAGE.deskCode), 40, 100);
   result.deskCode = seen;
   mark('code read by the camera', { same: seen === code });
@@ -467,13 +509,11 @@ async function film(places, desk) {
   await sleep(2600);
 
   // 4. Approve and pay, while the phone is still in airplane mode.
-  await click(desk, PAGE.approve);
-  await until('Pay', () => desk.eval(`(() => { const node = document.querySelector(${JSON.stringify(PAGE.pay)}); return node && !node.disabled; })()`), 20);
-  mark('approved');
+  mark('approved', await clickUntil(desk, PAGE.approve, () => desk.eval(`(() => { const node = document.querySelector(${JSON.stringify(PAGE.pay)}); return node && !node.disabled; })()`)));
   await sleep(1600);
   result.beforePayment = { at: Date.now() / 1000, airplane: await shell('settings get global airplane_mode_on'), command: 'adb shell settings get global airplane_mode_on' };
-  await click(desk, PAGE.pay);
-  mark('pay pressed');
+  /* One payment only: pressed again only if the page did not take the first press at all. */
+  mark('pay pressed', await clickUntil(desk, PAGE.pay, () => desk.eval(`(() => { const node = document.querySelector(${JSON.stringify(PAGE.pay)}); return !node || node.disabled; })()`)));
   await until('paid', () => desk.has(PAGE.paid), 120, 100);
   result.atPayment = { at: Date.now() / 1000, airplane: await shell('settings get global airplane_mode_on'), command: 'adb shell settings get global airplane_mode_on' };
   result.paid = { title: await desk.text(PAGE.paid), sum: await desk.text(PAGE.paidSum), line: await desk.text(PAGE.paidLine) };

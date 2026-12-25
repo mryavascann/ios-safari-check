@@ -43,7 +43,7 @@ jobs:
       - name: Film
         run: |
           mkdir -p out
-          Xvfb :99 -screen 0 2560x1500x24 -nolisten tcp > out/xvfb.log 2>&1 &
+          Xvfb :99 -screen 0 2560x1500x24 -nolisten tcp -noreset > out/xvfb.log 2>&1 &
           sleep 2
           export XCURSOR_THEME=DMZ-White XCURSOR_SIZE=32
           xsetroot -solid '#3a4a5a' -cursor_name left_ptr
