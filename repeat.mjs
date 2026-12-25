@@ -32,34 +32,44 @@ function drawn(udid, file) {
   }
   return yellow / all > 0.04;
 }
-async function appears(udid, file, seconds) {
+async function appears(udid, file, seconds, sampleAs) {
   const from = Date.now();
+  let sampled = 0;
   while (Date.now() - from < seconds * 1000) {
     if (drawn(udid, file)) return Number(((Date.now() - from) / 1000).toFixed(1));
+    /* Still blank: write down what Safari's page process is doing at this moment. */
+    if (sampleAs && sampled < 3 && Date.now() - from > 5000 + sampled * 7000) {
+      sampled += 1;
+      try {
+        const pid = execFileSync('pgrep', ['-n', '-f', 'WebKit.WebContent'], { encoding: 'utf8' }).trim();
+        execFileSync('sudo', ['sample', pid, '2', '-mayDie', '-file', `out/${sampleAs}-${sampled}.sample.txt`], { stdio: 'ignore', timeout: 25000 });
+      } catch (error) { console.log(`sample: ${String(error.message).slice(0, 120)}`); }
+    }
     await sleep(300);
   }
   return null;
 }
 const rows = [];
 spawn('bash', ['-c', 'while true; do sleep 330; sudo pfctl -d; done'], { detached: true, stdio: 'ignore' }).unref();
-for (const [round, wait] of [[1, 25], [2, 5], [3, 25], [4, 5]]) {
+for (const [round, wait] of [[1, 15], [2, 15]]) {
   const udid = simctl('create', `again-${round}`, DEVICE, RUNTIME).trim();
   try {
     simctl('boot', udid);
     simctl('bootstatus', udid, '-b');
-    simctl('openurl', udid, PHONE);
+    for (let attempt = 1; ; attempt += 1) { try { simctl('openurl', udid, PHONE); break; } catch (error) { if (attempt === 4) throw error; await sleep(8000); } }
     const first = await appears(udid, `out/${round}-first.png`, 200);
     if (first === null) { rows.push({ round, wait, first }); console.log(`round ${round}: the first visit never came`); continue; }
     await sleep(wait * 1000);
-    for (const [turn, kind] of [[1, 'drop'], [2, 'drop'], [3, 'return'], [4, 'return'], [5, 'drop']]) {
-      cut(kind);
+    for (const [turn, kind] of [[1, 'online'], [2, 'drop'], [3, 'online'], [4, 'return'], [5, 'drop'], [6, 'online']]) {
+      if (kind === 'online') restore(); else cut(kind);
       const off = !online();
       simctl('terminate', udid, SAFARI);
       await sleep(1500);
       simctl('openurl', udid, PHONE);
       const file = `out/${round}-${turn}-${kind}.png`;
-      const seconds = await appears(udid, file, 40);
-      const row = { round, wait, turn, kind, off, seconds };
+      const seconds = await appears(udid, file, 60, `${round}-${turn}-${kind}`);
+      const load = execFileSync('sysctl', ['-n', 'vm.loadavg'], { encoding: 'utf8' }).trim();
+      const row = { round, wait, turn, kind, off, seconds, load };
       if (seconds === null) {
         const log = simctl('spawn', udid, 'log', 'show', '--last', '1m', '--info', '--debug', '--style', 'compact', '--predicate', 'subsystem == "com.apple.WebKit" AND (category CONTAINS "ServiceWorker" OR category == "Network" OR category == "Loading" OR category == "ProcessSuspension")');
         writeFileSync(`out/${round}-${turn}.log`, log);
