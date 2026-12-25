@@ -90,11 +90,14 @@ while True:
 
 
 def qr_frames(path, first, last):
-    """How many frames in which a QR code can be read on the phone. The registration's own is expected later, the card's never."""
+    """Frames in which the card's QR code can be read on the phone. It carries the card's words, so its content tells it from
+    the registration's code, which is meant to be read and may appear at the end of this span. Without the words every code counts."""
+    words = [entry['word'] for entry in result.get('privateWords', [])]
+    private = lambda text: len(words) < 12 or sum(bool(re.search(rf'\b{word}\b', text.lower())) for word in words) >= 3
     clip = cv2.VideoCapture(path)
     detector = cv2.QRCodeDetector()
     clip.set(cv2.CAP_PROP_POS_MSEC, max(0, first) * 1000)
-    seen, looked = [], 0
+    seen, other, looked = [], 0, 0
     while clip.get(cv2.CAP_PROP_POS_MSEC) / 1000 <= last:
         ok, frame = clip.read()
         if not ok:
@@ -105,9 +108,11 @@ def qr_frames(path, first, last):
             text, *_ = detector.detectAndDecode(part)
         except cv2.error:
             text = ''
-        if text:
+        if text and not private(text):
+            other += 1
+        elif text:
             seen.append(round(clip.get(cv2.CAP_PROP_POS_MSEC) / 1000, 2))
-    return {'frames': looked, 'readable': len(seen), 'at': seen[:6]}
+    return {'frames': looked, 'readable': len(seen), 'at': seen[:6], 'registrationReadable': other}
 
 
 def words_read(path, first, last):

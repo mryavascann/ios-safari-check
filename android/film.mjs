@@ -251,14 +251,14 @@ async function bringIntoView(tab, selector) {
   }
   throw new Error(`${selector} did not come into view`);
 }
-async function touch(tab, selector, done, name) {
+async function touch(tab, selector, done, name, patience = 3) {
   for (let turn = 1; turn <= 3; turn += 1) {
     const to = toPhone(await bringIntoView(tab, selector));
     await touchAt(to.x, to.y);
     const pressed = Date.now() / 1000;
     await lifted();
     try {
-      const value = await until(name, done, turn === 3 ? 20 : 3, 80);
+      const value = await until(name, done, turn === 3 ? 20 : patience, 80);
       mark(name, { pressed, touches: turn });
       return value;
     } catch (error) {
@@ -560,7 +560,7 @@ async function film(places, desk) {
     const copy = document.body.cloneNode(true); copy.querySelector(${JSON.stringify(PAGE.card)}).remove(); copy.querySelectorAll('script, style').forEach((node) => node.remove());
     const outside = new Set(copy.textContent.toLowerCase().split(/[^a-z]+/)); return words.map((word) => ({ word, alsoOnThePage: outside.has(word) })); })()`);
   await sleep(2600);
-  await touch(phone, PAGE.check, () => phone.has(PAGE.ticked), 'backup confirmed');
+  await touch(phone, PAGE.check, () => phone.has(PAGE.ticked), 'backup confirmed', 1);
   await sleep(500);
   const code = await touch(phone, PAGE.next, () => phone.text(PAGE.code), 'registration shown');
   result.phoneCode = code;
