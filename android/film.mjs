@@ -77,6 +77,7 @@ class Tab {
     });
     tab.socket.addEventListener('message', ({ data }) => {
       const message = JSON.parse(data);
+      if (message.method) tab.heard?.(message.method, message.params);
       tab.waiting.get(message.id)?.(message);
       tab.waiting.delete(message.id);
     });
@@ -103,6 +104,17 @@ class Tab {
       const b = node.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, inner: innerHeight, wide: innerWidth, dpr: devicePixelRatio, scroll: scrollY, page: document.documentElement.scrollHeight }; })()`);
   }
   close() { this.socket.close(); }
+  /** Keeps every request that failed or was refused, so that a stopped step can be explained. For the result file only, not for the log. */
+  async noteFailures(list) {
+    const asked = new Map();
+    this.heard = (method, params) => {
+      if (method === 'Network.requestWillBeSent') asked.set(params.requestId, { url: params.request.url, method: params.request.method, call: /"method":"(\w+)"/.exec(params.request.postData ?? '')?.[1], from: Date.now() / 1000 });
+      const what = asked.get(params?.requestId);
+      if (method === 'Network.loadingFailed') list.push({ at: Date.now() / 1000, ...what, error: params.errorText, canceled: params.canceled, blocked: params.blockedReason, cors: params.corsErrorStatus?.corsError });
+      if (method === 'Network.responseReceived' && params.response.status >= 400) list.push({ at: Date.now() / 1000, ...what, status: params.response.status });
+    };
+    await this.ask('Network.enable', {});
+  }
 }
 
 // ---------------------------------------------------------------- the mouse
@@ -152,9 +164,11 @@ async function phoneWindow() {
   await sleep(1200);
   const shown = await place(id);
   if (shown.y < 16) { await xdo('windowmove', id, 1, 40 - shown.y); await sleep(1000); Object.assign(shown, await place(id)); }
-  /* The emulator's row of side buttons is not used and is sometimes drawn only in part. */
+  /* The emulator's row of side buttons is not used and is sometimes drawn only in part: it waits outside the picture. */
   const bar = await run('xdotool', ['search', '--onlyvisible', '--name', '^Emulator$']).then(({ stdout }) => stdout.trim().split('\n')).catch(() => []);
-  for (const one of bar) await xdo('windowunmap', one).catch(() => {});
+  for (const one of bar) await xdo('windowmove', one, 2150, 60).catch(() => {});
+  await sleep(600);
+  Object.assign(shown, await place(id));
   screen = { x: shown.x, y: shown.y, scale: shown.width / WIDTH };
   result.phoneWindow = { ...screen, width: shown.width, height: shown.height };
   console.log('phone window', JSON.stringify(result.phoneWindow));
@@ -424,6 +438,7 @@ async function openDesk() {
     '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${CAMERA}`, `${SITE_URL}${PAGE.desk}`]);
   const desk = await Tab.open(9222, `${SITE_URL}${PAGE.desk}`, 60);
   result.deskChrome = await desk.eval('navigator.userAgent');
+  await desk.noteFailures(result.deskRequestsThatFailed = []);
   const id = await until('desktop window', async () => (await run('xdotool', ['search', '--onlyvisible', '--class', 'google-chrome'])).stdout.trim().split('\n').at(-1), 30);
   await run('wmctrl', ['-i', '-r', `0x${Number(id).toString(16)}`, '-b', 'remove,maximized_vert,maximized_horz']).catch(() => {});
   await xdo('windowsize', id, DESK.width, DESK.height);
@@ -569,7 +584,9 @@ async function film(places, desk) {
   result.beforePayment = { at: Date.now() / 1000, airplane: await shell('settings get global airplane_mode_on'), command: 'adb shell settings get global airplane_mode_on' };
   /* One payment only: pressed again only if the page did not take the first press at all. */
   mark('pay pressed', await clickUntil(desk, PAGE.pay, () => desk.eval(`(() => { const node = document.querySelector(${JSON.stringify(PAGE.pay)}); return !node || node.disabled; })()`)));
-  await until('paid', () => desk.has(PAGE.paid), 120, 100);
+  let refused = null;
+  await until('paid', async () => (await desk.has(PAGE.paid)) || (refused = await desk.eval(`/Transaction \\d+ of \\d+ failed:[^.]*\\.[^.]*\\./.exec(document.body.innerText)?.[0] ?? null`)), 120, 100);
+  if (refused) { await sleep(1500); result.paymentRefused = refused; throw new Error('the page says that the payment did not go through'); }
   result.atPayment = { at: Date.now() / 1000, airplane: await shell('settings get global airplane_mode_on'), command: 'adb shell settings get global airplane_mode_on' };
   result.paid = { title: await desk.text(PAGE.paid), sum: await desk.text(PAGE.paidSum), line: await desk.text(PAGE.paidLine) };
   mark('paid');
