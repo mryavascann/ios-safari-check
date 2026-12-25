@@ -1,0 +1,58 @@
+name: Android one take
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: android
+jobs:
+  film:
+    name: Android Emulator and a desktop Chrome, one recording
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SITE_URL: ${{ secrets.SITE_URL }}
+      API: '35'
+      DISPLAY: ':99'
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: Let the emulator use the processor's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Screen, window manager, mouse and recorder
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool wmctrl x11-xserver-utils x11-utils imagemagick dmz-cursor-theme ffmpeg \
+            libpulse0 libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xinput0 libxcb-shape0 libxcb-randr0 libsm6 libice6 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libasound2t64
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q opencv-python-headless numpy
+      - name: Android Emulator and its system image
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | tail -1)
+          yes | "$tools/sdkmanager" --licenses > /dev/null || true
+          "$tools/sdkmanager" --install emulator platform-tools "system-images;android-$API;google_apis;x86_64" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "system-images;android-$API;google_apis;x86_64" --force
+          bash android/phone.sh ~/.android/avd/phone.avd/config.ini
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+      - name: Film
+        run: |
+          mkdir -p out
+          Xvfb :99 -screen 0 2560x1500x24 -nolisten tcp > out/xvfb.log 2>&1 &
+          sleep 2
+          export XCURSOR_THEME=DMZ-White XCURSOR_SIZE=32
+          xsetroot -solid '#3a4a5a' -cursor_name left_ptr
+          openbox > out/openbox.log 2>&1 &
+          node android/film.mjs
+      - name: Hide the private card and make the short version
+        if: ${{ !cancelled() && hashFiles('out/ham.mp4') != '' }}
+        run: '"$RUNNER_TEMP/py/bin/python" android/after.py out'
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: android
+          path: out/
+          retention-days: 1
