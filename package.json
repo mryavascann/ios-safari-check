@@ -1,0 +1,10 @@
+{
+  "name": "ios-safari-check",
+  "private": true,
+  "type": "module",
+  "scripts": { "check": "node check.mjs" },
+  "devDependencies": {
+    "appium": "4.1.0",
+    "appium-xcuitest-driver": "13.13.1"
+  }
+}

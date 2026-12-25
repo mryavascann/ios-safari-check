@@ -1,0 +1,51 @@
+name: iOS Safari check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.device }}, iOS ${{ matrix.ios }}, ${{ matrix.language }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: iPhone 17, ios: '26.5', language: en, region: en_US }
+          - { device: iPhone 16e, ios: '26.2', language: tr, region: tr_TR }
+          - { device: iPhone 16e, ios: '26.2', language: ar, region: ar_EG }
+    env:
+      SITE_URL: ${{ secrets.SITE_URL }}
+      DEVICE: ${{ matrix.device }}
+      IOS: ${{ matrix.ios }}
+      LANGUAGE_CODE: ${{ matrix.language }}
+      REGION: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: npm install --no-audit --no-fund
+      - name: Start a new simulator
+        run: |
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
+          udid=$(xcrun simctl create check "$DEVICE" "$runtime")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" defaults write "Apple Global Domain" AppleLanguages -array "$LANGUAGE_CODE"
+          xcrun simctl spawn "$udid" defaults write "Apple Global Domain" AppleLocale -string "$REGION"
+          xcrun simctl shutdown "$udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+      - name: Check the page
+        run: node check.mjs
+      - name: Network back on
+        if: always()
+        run: sudo pfctl -d || true
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ${{ matrix.device }}-${{ matrix.language }}
+          path: out/
+          retention-days: 1
