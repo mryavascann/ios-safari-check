@@ -103,6 +103,13 @@ const HIDE = `
     document.head.append(style);
   }
   return true;`;
+/** How large each wide picture is drawn compared with the box it stands in. */
+const PICTURES = `
+  return { step: document.querySelector('.stage')?.dataset.step, y: Math.round(scrollY), view: [innerWidth, innerHeight],
+    pictures: [...document.querySelectorAll('.desk')].map((desk) => {
+      const box = desk.getBoundingClientRect(), frame = desk.parentElement.getBoundingClientRect(), style = getComputedStyle(desk);
+      return { scale: style.getPropertyValue('--desk').trim().slice(0, 60), transform: style.transform, drawn: [box.x, box.y, box.width, box.height].map(Math.round), frame: [frame.x, frame.y, frame.width, frame.height].map(Math.round) };
+    }) };`;
 const VISIBLE = `
   const node = document.querySelector(arguments[0]);
   if (!node) return null;
@@ -134,10 +141,13 @@ const appium = spawn('npx', ['appium', '--address', '127.0.0.1', '--port', '4723
 let failed = false;
 try {
   await until('Appium', async () => (await send('GET', '/status'))?.ready, 90);
-  const created = await send('POST', '/session', { capabilities: { alwaysMatch: {
+  const capabilities = { alwaysMatch: {
     platformName: 'iOS', browserName: 'Safari', 'appium:automationName': 'XCUITest', 'appium:udid': UDID, 'appium:noReset': true,
     'appium:newCommandTimeout': 900, 'appium:wdaLaunchTimeout': 900000, 'appium:wdaConnectionTimeout': 900000, 'appium:simulatorStartupTimeout': 300000,
-  } } });
+    'appium:webviewConnectTimeout': 90000, 'appium:derivedDataPath': `${process.cwd()}/wda`, 'appium:usePrebuiltWDA': process.env.WDA_BUILT === 'true',
+  } };
+  /* Safari on a freshly started simulator is sometimes slow to answer the first time. */
+  const created = await send('POST', '/session', { capabilities }).catch((error) => { console.log(`again: ${error.message}`); return send('POST', '/session', { capabilities }); });
   session = created.sessionId;
   note('Safari starts', true, await run('return navigator.userAgent'));
 
@@ -204,11 +214,12 @@ try {
     await sleep(4000);
     const size = await run('return { height: document.documentElement.scrollHeight, view: window.innerHeight, wide: document.documentElement.scrollWidth - window.innerWidth }');
     note(`${name} fits the width`, size.wide <= 0, JSON.stringify(size));
-    const screens = Math.min(7, Math.ceil(size.height / size.view));
+    const screens = Math.min(8, Math.ceil(size.height / size.view));
     for (let index = 0; index < screens; index += 1) {
-      await run('window.scrollTo(0, arguments[0])', index * size.view * 0.9);
-      await sleep(900);
+      await run('window.scrollTo(0, arguments[0])', index * size.view);
+      await sleep(3500);
       shot(`8-${name}-${index + 1}`);
+      if (name === 'home') console.log(JSON.stringify(await run(PICTURES)));
     }
   }
 } catch (error) {

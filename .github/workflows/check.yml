@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: 24 }
       - run: npm install --no-audit --no-fund
+      - uses: actions/cache@v4
+        id: wda
+        with: { path: wda, key: 'wda-13.13.1-${{ matrix.ios }}' }
       - name: Start a new simulator
         run: |
           runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS//./-}"
@@ -40,6 +43,7 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
       - name: Check the page
         run: node check.mjs
+        env: { WDA_BUILT: '${{ steps.wda.outputs.cache-hit }}' }
       - name: Network back on
         if: always()
         run: sudo pfctl -d || true
