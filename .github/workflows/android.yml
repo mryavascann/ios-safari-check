@@ -27,7 +27,7 @@ jobs:
       - name: Screen, window manager, mouse and recorder
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool wmctrl x11-xserver-utils x11-utils imagemagick dmz-cursor-theme ffmpeg \
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool wmctrl x11-xserver-utils x11-utils imagemagick dmz-cursor-theme ffmpeg tesseract-ocr tesseract-ocr-eng \
             libpulse0 libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xinput0 libxcb-shape0 libxcb-randr0 libsm6 libice6 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libasound2t64
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q opencv-python-headless numpy
       - name: Android Emulator and its system image

@@ -1,6 +1,7 @@
 """Takes the untouched recording and hides the private backup card in it, frame by frame. Nothing is cut or sped up,
 except in the short looping picture, whose speed is written down."""
-import json, math, os, subprocess, sys
+import json, math, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
@@ -19,8 +20,9 @@ total = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
 width, height = int(video.get(3)), int(video.get(4))
 seconds = total / fps
 
-BEFORE, AFTER, EDGE = 1.0, 0.45, 16      # what is on the glass is later than what the page says
-WHOLE = {'left': 0, 'right': window['width'] / window['scale'], 'top': 84, 'bottom': window['height'] / window['scale']}
+BEFORE, AFTER, EDGE = 0.75, 0.45, 16     # what is on the glass is later than what the page says
+TOP = 33                                 # under the phone's own status bar; the browser's bar slides away when the page moves
+WHOLE = {'left': 0, 'right': window['width'] / window['scale'], 'top': TOP, 'bottom': window['height'] / window['scale']}
 samples = [(entry['at'] - start, WHOLE if entry['box'] == 'unknown' else entry['box']) for entry in result.get('card', [])]
 
 
@@ -30,7 +32,7 @@ def hidden(t):
     if not near:
         return None
     x1 = min(box['left'] for box in near) - EDGE
-    y1 = max(84, min(box['top'] for box in near) - EDGE)
+    y1 = max(TOP, min(box['top'] for box in near) - EDGE)
     x2 = max(box['right'] for box in near) + EDGE
     y2 = max(box['bottom'] for box in near) + EDGE
     scale = window['scale']
@@ -104,15 +106,46 @@ def qr_frames(path, first, last):
     return {'frames': looked, 'readable': len(seen), 'at': seen[:6]}
 
 
+def words_read(path, first, last):
+    """The card's words and key that a text reader still finds in the phone's picture, frame by frame."""
+    private = [entry['word'] for entry in result.get('privateWords', []) if not entry['alsoOnThePage']]
+    clip = cv2.VideoCapture(path)
+    clip.set(cv2.CAP_PROP_POS_MSEC, max(0, first) * 1000)
+
+    def read(job):
+        when, png = job
+        text = subprocess.run(['tesseract', '-', '-', '--psm', '11'], input=png, capture_output=True, env={**os.environ, 'OMP_THREAD_LIMIT': '1'}).stdout.decode('utf-8', 'ignore')
+        found = {word for word in private if re.search(rf'\b{word}\b', text.lower())}
+        if re.search(r'\bS[A-Z2-7]{16,}', text):
+            found.add('key')
+        return when, sorted(found)
+
+    jobs = []
+    while True:
+        when = clip.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        ok, frame = clip.read()
+        if not ok or when > last:
+            break
+        if len(jobs) == 0 or when - jobs[-1][0] > 0.06:
+            part = frame[window['y']:window['y'] + window['height'], window['x']:window['x'] + window['width']]
+            jobs.append((round(when, 2), cv2.imencode('.png', cv2.resize(part, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))[1].tobytes()))
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(read, jobs))
+    hits = [(when, len(found)) for when, found in answers if found]
+    return {'words': len(private), 'frames': len(jobs), 'framesWithPrivateText': len(hits), 'at': hits[:8]}
+
+
 report = {'seconds': round(seconds, 2), 'fps': fps, 'frames': frames, 'crf': crf, 'bytes': os.path.getsize(final)}
 if covered:
     first, last = covered[0][0], covered[-1][0]
     report['hidden'] = {'from': first, 'to': last, 'frames': len(covered)}
     report['qrInRaw'] = qr_frames(at('ham.mp4'), first, last)
     report['qrInHidden'] = qr_frames(final, first, last)
+    report['textInRaw'] = words_read(at('ham.mp4'), first - 0.5, last + 0.5)
+    report['textInHidden'] = words_read(final, first - 0.5, last + 0.5)
 
-speed = max(1, math.ceil(seconds / 14 * 2) / 2)
-for rate, wide, colours in ((12, 960, 160), (10, 960, 128), (8, 960, 96), (8, 900, 64)):
+speed = max(1, math.ceil(seconds / 15 * 2) / 2)
+for rate, wide, colours in ((15, 1000, 256), (12, 1000, 200), (12, 960, 160), (10, 960, 128), (8, 960, 96), (8, 900, 64)):
     subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', final, '-filter_complex',
                     f'setpts=PTS/{speed},fps={rate},scale={wide}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors={colours}:stats_mode=full[p];[b][p]paletteuse=dither=none:diff_mode=rectangle',
                     '-loop', '0', at('readme.gif')], check=True)

@@ -15,7 +15,7 @@ const run = promisify(execFile);
 /** Everything that belongs to the page. A new version of the site is followed here. */
 const PAGE = {
   phone: '/recipient.html', desk: '/org.html',
-  phoneReady: '.ready', create: '.primary', card: '.backup-card', cardPicture: '.backup-card.pictured', check: '.confirm-check', ticked: '.confirm-check input:checked', next: '.primary:not(:disabled)',
+  phoneReady: '.ready', create: '.primary', card: '.backup-card', cardPicture: '.backup-card.pictured', words: '.backup-words li', check: '.confirm-check', ticked: '.confirm-check input:checked', next: '.primary:not(:disabled)',
   code: '.address-code strong', qr: '.registration-qr', balance: '.account-balance',
   start: '#setup-start', setupRunning: '#setup', retry: '#setup-retry', scan: '#scan-start', camera: '.camera video',
   deskCode: '.ask-code .code', approve: '[id^="attest-"]', pay: '#send-selected', paid: '.paid-now', paidSum: '.paid-sum', paidLine: '.paid-on-phone',
@@ -122,7 +122,7 @@ function path(x, y, ms) {
   return words;
 }
 const glide = (x, y, ms = 550) => xdo(...path(x, y, ms));
-const press = async (hold = 130) => { await sleep(120); await xdo('mousedown', 1, 'sleep', hold / 1000, 'mouseup', 1); };
+const press = async (hold = 170) => { await sleep(120); await xdo('mousedown', 1, 'sleep', hold / 1000, 'mouseup', 1); };
 async function drag(from, to, ms) {
   await glide(from.x, from.y, 400);
   await xdo('mousedown', 1, 'sleep', '0.05', ...path(to.x, to.y, ms), 'sleep', '0.03', 'mouseup', 1);
@@ -255,7 +255,7 @@ async function holdUpPhone(picture, qr) {
   const scale = 1.12;
   const top = Math.round(360 - (qr.y + qr.h / 2) * scale);
   await run('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x26221f:s=1280x720:r=15:d=20', '-loop', '1', '-framerate', '15', '-i', picture,
-    '-filter_complex', `[1]scale=iw*${scale}:-1:flags=lanczos,format=yuv420p[p];[0][p]overlay=x=(W-w)/2:y='${top}+max(0,1-t/1.6)*max(0,1-t/1.6)*760':shortest=1:eval=frame,format=yuv420p[v]`,
+    '-filter_complex', `[1]scale=iw*${scale}:-1:flags=lanczos,format=yuv420p[p];[0][p]overlay=x=(W-w)/2:y='${top}+max(0,1-t/2.4)*max(0,1-t/2.4)*760':shortest=1:eval=frame,format=yuv420p[v]`,
     '-map', '[v]', '-t', '20', '-f', 'yuv4mpegpipe', `${CAMERA}.new`]);
   await run('mv', [`${CAMERA}.new`, CAMERA]);
 }
@@ -498,6 +498,10 @@ async function film(places, desk) {
   mark('card may appear from here');
   await touch(phone, PAGE.create, () => phone.has(PAGE.card), 'key created');
   await until('card drawn', () => phone.has(PAGE.cardPicture), 15).catch(() => {});
+  /* A throwaway test key. Its words are kept so that the finished video can be searched for them. */
+  result.privateWords = await phone.eval(`(() => { const card = document.querySelector(${JSON.stringify(PAGE.card)}); const words = [...card.querySelectorAll(${JSON.stringify(PAGE.words)})].map((node) => node.textContent.trim().toLowerCase());
+    const copy = document.body.cloneNode(true); copy.querySelector(${JSON.stringify(PAGE.card)}).remove(); copy.querySelectorAll('script, style').forEach((node) => node.remove());
+    const outside = new Set(copy.textContent.toLowerCase().split(/[^a-z]+/)); return words.map((word) => ({ word, alsoOnThePage: outside.has(word) })); })()`);
   await sleep(2600);
   await touch(phone, PAGE.check, () => phone.has(PAGE.ticked), 'backup confirmed');
   await sleep(500);
