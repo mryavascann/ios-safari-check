@@ -117,21 +117,39 @@ const VISIBLE = `
   const view = window.visualViewport;
   return { top: Math.round(box.top), bottom: Math.round(box.bottom), screen: Math.round(view.height), wide: document.documentElement.scrollWidth - window.innerWidth, text: node.textContent.trim().slice(0, 80), disabled: Boolean(node.disabled) };`;
 
+/** Touches the middle of an element at a point worked out here: the driver's own sum sometimes lands on the status bar, which scrolls the page to its top. */
+async function touch(selector) {
+  const at = await run('const b = document.querySelector(arguments[0]).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }', selector);
+  const context = await wd('GET', '/context');
+  await wd('POST', '/context', { name: 'NATIVE_APP' });
+  try {
+    const view = Object.values(await wd('POST', '/element', { using: 'class name', value: 'XCUIElementTypeWebView' }))[0];
+    const box = await wd('GET', `/element/${view}/rect`);
+    const top = Number(process.env.TOP_INSET ?? 0) || await inset(box);
+    const point = { x: Math.round(box.x + at.x), y: Math.round(box.y + top + at.y) };
+    console.log(`touch ${selector}`, JSON.stringify({ at, box, top, point }));
+    await wd('POST', '/execute/sync', { script: 'mobile: tap', args: [point] });
+  } finally { await wd('POST', '/context', { name: context }); }
+}
+/** The web view may reach under the status bar while the page starts below it. */
+async function inset(box) {
+  if (box.y > 0) return 0;
+  const bar = await wd('POST', '/execute/sync', { script: 'mobile: deviceScreenInfo', args: [] }).catch(() => null);
+  return bar?.statusBarSize?.height ?? 0;
+}
+
 /** A real touch first; the script click only when the touch did nothing, and then the result says so. */
 async function tap(selector, done) {
   await run('document.querySelector(arguments[0]).scrollIntoView({ block: "center" })', selector);
   await sleep(500);
-  const element = Object.values(await wd('POST', '/element', { using: 'css selector', value: selector }))[0];
-  await wd('POST', '/appium/settings', { settings: { nativeWebTap: true } });
   for (const answer of ['real touch', 'real touch, the second one']) {
     try {
-      await wd('POST', `/element/${element}/click`, {});
+      await touch(selector);
       await until('touch', done, 8);
       return answer;
     } catch { shot(`touch-missed-${selector.replace(/\W/g, '')}`); }
   }
   {
-    await wd('POST', '/appium/settings', { settings: { nativeWebTap: false } });
     await run('document.querySelector(arguments[0]).click()', selector);
     await until('click', done, 10);
     return 'script click, two touches did nothing';
