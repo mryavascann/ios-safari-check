@@ -13,6 +13,7 @@ jobs:
       SITE_URL: ${{ secrets.SITE_URL }}
       API: '35'
       DISPLAY: ':99'
+      ANDROID_AVD_HOME: /home/runner/avd
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v5
@@ -34,8 +35,9 @@ jobs:
           tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | tail -1)
           yes | "$tools/sdkmanager" --licenses > /dev/null || true
           "$tools/sdkmanager" --install emulator platform-tools "system-images;android-$API;google_apis;x86_64" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n phone -k "system-images;android-$API;google_apis;x86_64" --force
-          bash android/phone.sh ~/.android/avd/phone.avd/config.ini
+          bash android/phone.sh "$ANDROID_AVD_HOME/phone.avd/config.ini"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
       - name: Film
